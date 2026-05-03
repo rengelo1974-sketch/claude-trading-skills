@@ -10,15 +10,15 @@
 //|   - Régimen de mercado: Tendencia / Rango / Alta Volatilidad      |
 //|   - Análisis multi-timeframe: H1 dirección + M15 entrada          |
 //|                                                                    |
-//|  GESTIÓN DE RIESGO:                                               |
-//|   - Tamaño de posición automático (1-2% del capital)              |
-//|   - Stop loss por estructura de precio                             |
-//|   - Take profit con ratio R/R mínimo 1:2                          |
+//|  GESTIÓN DE RIESGO (perfil conservador):                          |
+//|   - Tamaño de posición automático (0.5% del capital por defecto)  |
+//|   - Stop loss por estructura de precio + buffer 15 pts            |
+//|   - Take profit con ratio R/R mínimo 1:2.5                        |
 //|   - Cierre parcial al nivel 1:1 (50% posición)                   |
-//|   - Trailing stop activado al 50% del TP                          |
-//|   - Circuit-breaker: pausa si drawdown diario > 5%                |
-//|   - Máximo 3 operaciones simultáneas                               |
-//|   - Filtro de sesión: Londres + Nueva York (07:00-21:00 UTC)      |
+//|   - Trailing stop activado al 60% del TP                          |
+//|   - Circuit-breaker: pausa si drawdown diario > 2%                |
+//|   - Máximo 1 operación simultánea                                  |
+//|   - Filtro de sesión: solo Nueva York (13:00-20:00 UTC)           |
 //+------------------------------------------------------------------+
 
 #property copyright   "Price Action Index Trader EA"
@@ -64,20 +64,20 @@ enum ENUM_CANDLE_PATTERN
 //+------------------------------------------------------------------+
 
 input group "════ GESTIÓN DE RIESGO ════"
-input double   InpRiskPercent      = 1.5;   // % riesgo por operación (recomendado 1-2%)
-input double   InpMaxDailyLoss     = 5.0;   // % pérdida máxima diaria (circuit-breaker)
-input int      InpMaxOpenTrades    = 3;     // Nº máximo de operaciones simultáneas
-input double   InpMinRiskReward    = 2.0;   // Ratio mínimo Riesgo/Beneficio (1:2)
+input double   InpRiskPercent      = 0.5;   // % riesgo por operación (conservador: 0.5%)
+input double   InpMaxDailyLoss     = 2.0;   // % pérdida máxima diaria (circuit-breaker)
+input int      InpMaxOpenTrades    = 1;     // Nº máximo de operaciones simultáneas
+input double   InpMinRiskReward    = 2.5;   // Ratio mínimo Riesgo/Beneficio (1:2.5)
 
 input group "════ STOP LOSS Y TAKE PROFIT ════"
-input double   InpSLBuffer         = 10.0;  // Buffer adicional para el SL (en puntos)
+input double   InpSLBuffer         = 15.0;  // Buffer adicional para el SL (en puntos)
 input bool     InpUsePartialTP     = true;  // Activar cierre parcial al nivel 1:1
 input double   InpPartialTPPct     = 50.0;  // % de la posición a cerrar en 1:1
 
 input group "════ TRAILING STOP ════"
 input bool     InpUseTrailing      = true;  // Activar trailing stop automático
-input double   InpTrailingPct      = 50.0;  // Activar trailing cuando ganancia = X% del TP
-input double   InpTrailingStep     = 15.0;  // Distancia del trailing (en puntos)
+input double   InpTrailingPct      = 60.0;  // Activar trailing cuando ganancia = X% del TP
+input double   InpTrailingStep     = 20.0;  // Distancia del trailing (en puntos)
 
 input group "════ TIMEFRAMES DE ANÁLISIS ════"
 input ENUM_TIMEFRAMES InpTFDir     = PERIOD_H1;   // Timeframe de dirección (H1 recomendado)
@@ -85,17 +85,17 @@ input ENUM_TIMEFRAMES InpTFEntry   = PERIOD_M15;  // Timeframe de entrada (M15 r
 
 input group "════ FILTRO DE SESIÓN ════"
 input bool     InpUseTimeFilter    = true;  // Activar filtro de horario de trading
-input int      InpSessionStartUTC  = 7;    // Hora de apertura sesión (UTC, 7=Londres)
-input int      InpSessionEndUTC    = 21;   // Hora de cierre sesión (UTC, 21=NY close)
+input int      InpSessionStartUTC  = 13;   // Hora de apertura sesión (UTC, 13=NY open)
+input int      InpSessionEndUTC    = 20;   // Hora de cierre sesión (UTC, 20=NY close)
 
 input group "════ NIVELES SOPORTE/RESISTENCIA ════"
-input int      InpLookback         = 100;  // Barras hacia atrás para detectar S/R
-input double   InpZoneThreshPct    = 0.20; // Umbral zona S/R como % del precio
-input int      InpMinTouches       = 2;    // Mínimo de toques para validar un nivel
+input int      InpLookback         = 150;  // Barras hacia atrás para detectar S/R
+input double   InpZoneThreshPct    = 0.15; // Umbral zona S/R como % del precio (más preciso)
+input int      InpMinTouches       = 3;    // Mínimo de toques para validar un nivel
 
 input group "════ PATRONES DE VELAS ════"
-input double   InpPinBarRatio      = 2.5;  // Ratio mínimo mecha/cuerpo para pin bar
-input double   InpEngulfMinFactor  = 1.2;  // Factor mínimo de tamaño para engulfing
+input double   InpPinBarRatio      = 3.0;  // Ratio mínimo mecha/cuerpo para pin bar (más exigente)
+input double   InpEngulfMinFactor  = 1.5;  // Factor mínimo de tamaño para engulfing (más exigente)
 input bool     InpRequireVolConf   = false; // Requerir confirmación de volumen
 
 input group "════ CONFIGURACIÓN GENERAL ════"
