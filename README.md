@@ -166,6 +166,13 @@ Curated Claude skills for equity investors and traders. Each skill bundles promp
   - Generates JSON + markdown reports with calculation details, constraint analysis, and final recommendations.
   - No API key required — pure calculation, works offline.
 
+- **MQL5 Index Trader** (`mql5-index-trader`)
+  - Complete MetaTrader 5 Expert Advisor (MQL5) for equity indices (SP500/US500, Nasdaq/NAS100, DAX/GER40).
+  - Pure price action strategy: dynamic support/resistance (swing highs/lows + psychological levels), Pin Bar, Engulfing, and Inside Bar pattern detection on M15 with H1 trend filter.
+  - Automatic risk management: lot sizing for exactly 1–2% risk per trade, SL by price structure, TP at minimum 1:2 R:R, 50% partial close at 1:1, ATR-based trailing stop.
+  - Safety controls: daily drawdown circuit-breaker (default 5%), max 3 simultaneous trades, London+NY session filter, spread guard.
+  - No API key required — runs entirely within MetaTrader 5.
+
 - **Parabolic Short Trade Planner** (`parabolic-short-trade-planner`)
   - Daily screener for Qullamaggie-style Parabolic Short candidates (5-factor weighted score: MA Extension 30% / Acceleration 25% / Volume Climax 20% / Range Expansion 15% / Liquidity 10%) with mode-aware invalidation (`safe_largecap` vs `classic_qm`).
   - Pre-market plan generator emits three conditional triggers per candidate (5-min ORL break, first red 5-min, VWAP fail) with `entry_hint` / `stop_hint` formula strings — no baked-in shares; Phase 3 evaluates `shares_formula` at trigger fire.
@@ -593,6 +600,7 @@ Several skills require API keys for data access:
 | **CANSLIM Stock Screener** | ✅ Required | ❌ Not used | ❌ Not used | Phase 2 (6 components); free tier sufficient; Finviz web scraping for institutional data |
 | **VCP Screener** | ✅ Required | ❌ Not used | ❌ Not used | Stage 2 + VCP pattern screening; free tier sufficient |
 | **Parabolic Short Trade Planner** | ✅ Required | ❌ Not used | ✅ Phase 3 / 🟡 Phase 2 | FMP for Phase 1 screener; Alpaca required for Phase 3 intraday bars (paper feed OK), optional for Phase 2 borrow checks. No SDK — `requests` direct |
+| **MQL5 Index Trader** | ❌ Not required | ❌ Not used | ❌ Not used | Runs entirely within MetaTrader 5; no external API needed |
 | **FTD Detector** | ✅ Required | ❌ Not used | ❌ Not used | Index price data for rally/FTD detection |
 | **IBD Distribution Day Monitor** | ✅ Required | ❌ Not used | ❌ Not used | Daily QQQ/SPY OHLCV for Distribution Day detection |
 | **Macro Regime Detector** | ✅ Required | ❌ Not used | ❌ Not used | Cross-asset ETF ratio analysis |
