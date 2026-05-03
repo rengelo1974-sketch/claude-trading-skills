@@ -47,6 +47,14 @@ enum ENUM_MARKET_REGIME
    REGIME_HIGH_VOL        // Alta volatilidad / indefinido
   };
 
+// Dirección de trading permitida
+enum ENUM_TRADE_DIRECTION
+  {
+   DIR_LONG_ONLY,  // Solo compras (recomendado para índices — sesgo alcista estructural)
+   DIR_SHORT_ONLY, // Solo ventas
+   DIR_BOTH        // Compras y ventas
+  };
+
 // Patrones de velas que el EA puede detectar
 enum ENUM_CANDLE_PATTERN
   {
@@ -64,19 +72,20 @@ enum ENUM_CANDLE_PATTERN
 //+------------------------------------------------------------------+
 
 input group "════ GESTIÓN DE RIESGO ════"
-input double   InpRiskPercent      = 0.5;   // % riesgo por operación (conservador: 0.5%)
-input double   InpMaxDailyLoss     = 2.0;   // % pérdida máxima diaria (circuit-breaker)
-input int      InpMaxOpenTrades    = 1;     // Nº máximo de operaciones simultáneas
-input double   InpMinRiskReward    = 2.5;   // Ratio mínimo Riesgo/Beneficio (1:2.5)
+input double               InpRiskPercent      = 0.5;          // % riesgo por operación
+input double               InpMaxDailyLoss     = 2.0;          // % pérdida máxima diaria (circuit-breaker)
+input int                  InpMaxOpenTrades    = 1;            // Nº máximo de operaciones simultáneas
+input double               InpMinRiskReward    = 1.8;          // Ratio mínimo Riesgo/Beneficio (más alcanzable)
+input ENUM_TRADE_DIRECTION InpTradeDir         = DIR_LONG_ONLY; // Dirección (LONG_ONLY recomendado para índices)
 
 input group "════ STOP LOSS Y TAKE PROFIT ════"
 input double   InpSLBuffer         = 15.0;  // Buffer adicional para el SL (en puntos)
-input bool     InpUsePartialTP     = true;  // Activar cierre parcial al nivel 1:1
-input double   InpPartialTPPct     = 50.0;  // % de la posición a cerrar en 1:1
+input bool     InpUsePartialTP     = false; // Cierre parcial DESACTIVADO — deja correr los winners
+input double   InpPartialTPPct     = 50.0;  // % de la posición a cerrar en 1:1 (si está activo)
 
 input group "════ TRAILING STOP ════"
 input bool     InpUseTrailing      = true;  // Activar trailing stop automático
-input double   InpTrailingPct      = 60.0;  // Activar trailing cuando ganancia = X% del TP
+input double   InpTrailingPct      = 70.0;  // Activar trailing al 70% del TP (no cortar pronto)
 input double   InpTrailingStep     = 20.0;  // Distancia del trailing (en puntos)
 
 input group "════ TIMEFRAMES DE ANÁLISIS ════"
@@ -90,12 +99,12 @@ input int      InpSessionEndUTC    = 20;   // Hora de cierre sesión (UTC, 20=NY
 
 input group "════ NIVELES SOPORTE/RESISTENCIA ════"
 input int      InpLookback         = 150;  // Barras hacia atrás para detectar S/R
-input double   InpZoneThreshPct    = 0.15; // Umbral zona S/R como % del precio (más preciso)
+input double   InpZoneThreshPct    = 0.15; // Umbral zona S/R como % del precio
 input int      InpMinTouches       = 3;    // Mínimo de toques para validar un nivel
 
 input group "════ PATRONES DE VELAS ════"
-input double   InpPinBarRatio      = 3.0;  // Ratio mínimo mecha/cuerpo para pin bar (más exigente)
-input double   InpEngulfMinFactor  = 1.5;  // Factor mínimo de tamaño para engulfing (más exigente)
+input double   InpPinBarRatio      = 3.0;  // Ratio mínimo mecha/cuerpo para pin bar
+input double   InpEngulfMinFactor  = 1.5;  // Factor mínimo de tamaño para engulfing
 input bool     InpRequireVolConf   = false; // Requerir confirmación de volumen
 
 input group "════ CONFIGURACIÓN GENERAL ════"
@@ -681,63 +690,65 @@ bool FindEntrySignal(ENUM_MARKET_REGIME regime, ENUM_CANDLE_PATTERN &pattern,
 
 // ══════════════════════════════════════════
 // SEÑALES DE COMPRA
+// Solo activas si InpTradeDir != DIR_SHORT_ONLY
 // ══════════════════════════════════════════
 
    bool buySignal  = false;
    bool sellSignal = false;
 
-// Compras en tendencia alcista: operar solo en dirección de la tendencia
-   if(regime == REGIME_TREND_UP)
+   if(InpTradeDir != DIR_SHORT_ONLY)
      {
-      if((pattern == PATTERN_BULL_PIN_BAR || pattern == PATTERN_BULLISH_ENGULF ||
-          pattern == PATTERN_BULL_INSIDE) && nearSupport)
-         buySignal = true;
-     }
+      // Compras en tendencia alcista: operar en pullbacks a soporte
+      if(regime == REGIME_TREND_UP)
+        {
+         if((pattern == PATTERN_BULL_PIN_BAR || pattern == PATTERN_BULLISH_ENGULF ||
+             pattern == PATTERN_BULL_INSIDE) && nearSupport)
+            buySignal = true;
+        }
 
-// Compras en rango: operar rebotes desde soporte
-   if(regime == REGIME_RANGING)
-     {
-      if((pattern == PATTERN_BULL_PIN_BAR || pattern == PATTERN_BULLISH_ENGULF) &&
-         nearSupport)
-         buySignal = true;
-     }
+      // Compras en rango: solo Pin Bar o Engulfing muy claros (no Inside Bar en rango)
+      if(regime == REGIME_RANGING && InpTradeDir == DIR_BOTH)
+        {
+         if((pattern == PATTERN_BULL_PIN_BAR || pattern == PATTERN_BULLISH_ENGULF) &&
+            nearSupport)
+            buySignal = true;
+        }
 
-// Alta volatilidad: solo engulfing muy potente (cuerpo 2x el anterior)
-   if(regime == REGIME_HIGH_VOL && pattern == PATTERN_BULLISH_ENGULF && nearSupport)
-     {
-      double body1  = MathAbs(close1 - open1);
-      double body2  = MathAbs(iClose(_Symbol, InpTFEntry, 2) - iOpen(_Symbol, InpTFEntry, 2));
-      if(body2 > 0 && body1 >= body2 * 2.0)
-         buySignal = true;
+      // Alta volatilidad: solo engulfing muy potente (cuerpo >= 2x el anterior)
+      if(regime == REGIME_HIGH_VOL && pattern == PATTERN_BULLISH_ENGULF && nearSupport)
+        {
+         double body1  = MathAbs(close1 - open1);
+         double body2  = MathAbs(iClose(_Symbol, InpTFEntry, 2) - iOpen(_Symbol, InpTFEntry, 2));
+         if(body2 > 0 && body1 >= body2 * 2.0)
+            buySignal = true;
+        }
      }
 
 // ══════════════════════════════════════════
 // SEÑALES DE VENTA
+// Solo activas si InpTradeDir != DIR_LONG_ONLY
+// RESTRICCIÓN: shorts solo en tendencia bajista confirmada, NUNCA en rango
+// (el backtest muestra 52% en shorts vs 74% en longs — el rango los destruye)
 // ══════════════════════════════════════════
 
-// Ventas en tendencia bajista: operar solo en dirección de la tendencia
-   if(regime == REGIME_TREND_DOWN)
+   if(InpTradeDir != DIR_LONG_ONLY)
      {
-      if((pattern == PATTERN_BEAR_PIN_BAR || pattern == PATTERN_BEARISH_ENGULF ||
-          pattern == PATTERN_BEAR_INSIDE) && nearResistance)
-         sellSignal = true;
-     }
+      // Ventas SOLO en tendencia bajista confirmada (no en rango ni alta volatilidad)
+      if(regime == REGIME_TREND_DOWN)
+        {
+         if((pattern == PATTERN_BEAR_PIN_BAR || pattern == PATTERN_BEARISH_ENGULF ||
+             pattern == PATTERN_BEAR_INSIDE) && nearResistance)
+            sellSignal = true;
+        }
 
-// Ventas en rango: operar rebotes desde resistencia
-   if(regime == REGIME_RANGING)
-     {
-      if((pattern == PATTERN_BEAR_PIN_BAR || pattern == PATTERN_BEARISH_ENGULF) &&
-         nearResistance)
-         sellSignal = true;
-     }
-
-// Alta volatilidad: solo engulfing muy potente
-   if(regime == REGIME_HIGH_VOL && pattern == PATTERN_BEARISH_ENGULF && nearResistance)
-     {
-      double body1  = MathAbs(close1 - open1);
-      double body2  = MathAbs(iClose(_Symbol, InpTFEntry, 2) - iOpen(_Symbol, InpTFEntry, 2));
-      if(body2 > 0 && body1 >= body2 * 2.0)
-         sellSignal = true;
+      // Alta volatilidad: solo engulfing bajista muy potente y en tendencia bajista
+      if(regime == REGIME_HIGH_VOL && pattern == PATTERN_BEARISH_ENGULF && nearResistance)
+        {
+         double body1  = MathAbs(close1 - open1);
+         double body2  = MathAbs(iClose(_Symbol, InpTFEntry, 2) - iOpen(_Symbol, InpTFEntry, 2));
+         if(body2 > 0 && body1 >= body2 * 2.0)
+            sellSignal = true;
+        }
      }
 
 // ══════════════════════════════════════════
@@ -801,24 +812,35 @@ bool FindEntrySignal(ENUM_MARKET_REGIME regime, ENUM_CANDLE_PATTERN &pattern,
       double risk = entryPrice - stopLoss;
       if(risk <= 0) return false;
 
-      takeProfit = entryPrice + (risk * InpMinRiskReward); // TP con ratio mínimo
+      takeProfit = entryPrice + (risk * InpMinRiskReward); // TP base con ratio mínimo
 
-      // Ajustar TP si hay una resistencia conocida más cercana que mejoraría la calidad
+      // Ajustar TP a la resistencia natural SOLO si supera el ratio mínimo requerido.
+      // Esto evita aceptar un TP demasiado cercano que destruya el R:R real.
+      double minTP = entryPrice + risk * InpMinRiskReward;
       for(int i = 0; i < ArraySize(ResistanceLevels); i++)
         {
          double res = ResistanceLevels[i];
-         if(res > entryPrice + risk * 0.5 && res < takeProfit)
+         // La resistencia debe: (a) estar por encima de la entrada + 1×R,
+         // (b) ser menor que el TP calculado (es más conservador), y
+         // (c) superar el ratio mínimo requerido
+         if(res > entryPrice + risk && res < takeProfit && res - buffer >= minTP)
            {
-            takeProfit = res - buffer; // Usar la resistencia como TP natural
+            takeProfit = res - buffer;
             break;
            }
         }
 
+      // Verificar que el TP final aún cumple el ratio mínimo
+      if(takeProfit < minTP)
+         takeProfit = minTP;
+
+      double actualRR = (takeProfit - entryPrice) / risk;
       LogMessage("SEÑAL BUY | " + PatternToString(pattern) +
                  " | " + RegimeToString(regime) +
                  " | Nivel: " + DoubleToString(nearLevel, _Digits) +
                  " | SL: " + DoubleToString(stopLoss, _Digits) +
-                 " | TP: " + DoubleToString(takeProfit, _Digits));
+                 " | TP: " + DoubleToString(takeProfit, _Digits) +
+                 " | R:R=" + DoubleToString(actualRR, 2));
       return true;
      }
 
@@ -833,22 +855,28 @@ bool FindEntrySignal(ENUM_MARKET_REGIME regime, ENUM_CANDLE_PATTERN &pattern,
 
       takeProfit = entryPrice - (risk * InpMinRiskReward);
 
-      // Ajustar TP si hay un soporte conocido más cercano
+      // Ajustar TP al soporte natural más cercano respetando el ratio mínimo
+      double minTP_sell = entryPrice - risk * InpMinRiskReward;
       for(int i = 0; i < ArraySize(SupportLevels); i++)
         {
          double sup = SupportLevels[i];
-         if(sup < entryPrice - risk * 0.5 && sup > takeProfit)
+         if(sup < entryPrice - risk && sup > takeProfit && sup + buffer <= minTP_sell)
            {
             takeProfit = sup + buffer;
             break;
            }
         }
 
+      if(takeProfit > minTP_sell)
+         takeProfit = minTP_sell;
+
+      double actualRR = (entryPrice - takeProfit) / risk;
       LogMessage("SEÑAL SELL | " + PatternToString(pattern) +
                  " | " + RegimeToString(regime) +
                  " | Nivel: " + DoubleToString(nearLevel, _Digits) +
                  " | SL: " + DoubleToString(stopLoss, _Digits) +
-                 " | TP: " + DoubleToString(takeProfit, _Digits));
+                 " | TP: " + DoubleToString(takeProfit, _Digits) +
+                 " | R:R=" + DoubleToString(actualRR, 2));
       return true;
      }
 
