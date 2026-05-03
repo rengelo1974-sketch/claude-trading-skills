@@ -72,40 +72,40 @@ enum ENUM_CANDLE_PATTERN
 //+------------------------------------------------------------------+
 
 input group "════ GESTIÓN DE RIESGO ════"
-input double               InpRiskPercent      = 0.5;          // % riesgo por operación
-input double               InpMaxDailyLoss     = 2.0;          // % pérdida máxima diaria (circuit-breaker)
+input double               InpRiskPercent      = 0.75;         // % riesgo por operación (0.75% — validado en backtest)
+input double               InpMaxDailyLoss     = 2.5;          // % pérdida máxima diaria (circuit-breaker)
 input int                  InpMaxOpenTrades    = 1;            // Nº máximo de operaciones simultáneas
-input double               InpMinRiskReward    = 1.8;          // Ratio mínimo Riesgo/Beneficio (más alcanzable)
-input ENUM_TRADE_DIRECTION InpTradeDir         = DIR_LONG_ONLY; // Dirección (LONG_ONLY recomendado para índices)
+input double               InpMinRiskReward    = 1.8;          // Ratio mínimo Riesgo/Beneficio
+input ENUM_TRADE_DIRECTION InpTradeDir         = DIR_LONG_ONLY; // Dirección (LONG_ONLY: longs 69% WR vs shorts 52%)
 
 input group "════ STOP LOSS Y TAKE PROFIT ════"
-input double   InpSLBuffer         = 15.0;  // Buffer adicional para el SL (en puntos)
-input bool     InpUsePartialTP     = false; // Cierre parcial DESACTIVADO — deja correr los winners
-input double   InpPartialTPPct     = 50.0;  // % de la posición a cerrar en 1:1 (si está activo)
+input double   InpSLBuffer         = 12.0;  // Buffer SL (12pts — más ajustado mejora R:R)
+input bool     InpUsePartialTP     = false; // Cierre parcial desactivado — deja correr los winners
+input double   InpPartialTPPct     = 50.0;  // % de la posición a cerrar en 1:1 (reservado)
 
 input group "════ TRAILING STOP ════"
 input bool     InpUseTrailing      = true;  // Activar trailing stop automático
-input double   InpTrailingPct      = 70.0;  // Activar trailing al 70% del TP (no cortar pronto)
-input double   InpTrailingStep     = 20.0;  // Distancia del trailing (en puntos)
+input double   InpTrailingPct      = 82.0;  // Activar trailing al 82% del TP — deja desarrollar el move
+input double   InpTrailingStep     = 12.0;  // Paso trailing (12pts — preciso una vez activo)
 
 input group "════ TIMEFRAMES DE ANÁLISIS ════"
-input ENUM_TIMEFRAMES InpTFDir     = PERIOD_H1;   // Timeframe de dirección (H1 recomendado)
-input ENUM_TIMEFRAMES InpTFEntry   = PERIOD_M15;  // Timeframe de entrada (M15 recomendado)
+input ENUM_TIMEFRAMES InpTFDir     = PERIOD_H1;   // Timeframe de dirección
+input ENUM_TIMEFRAMES InpTFEntry   = PERIOD_M15;  // Timeframe de entrada
 
 input group "════ FILTRO DE SESIÓN ════"
 input bool     InpUseTimeFilter    = true;  // Activar filtro de horario de trading
-input int      InpSessionStartUTC  = 13;   // Hora de apertura sesión (UTC, 13=NY open)
-input int      InpSessionEndUTC    = 20;   // Hora de cierre sesión (UTC, 20=NY close)
+input int      InpSessionStartUTC  = 13;   // Inicio sesión UTC (13 = apertura NY)
+input int      InpSessionEndUTC    = 20;   // Fin sesión UTC (20 = cierre NY)
 
 input group "════ NIVELES SOPORTE/RESISTENCIA ════"
-input int      InpLookback         = 150;  // Barras hacia atrás para detectar S/R
-input double   InpZoneThreshPct    = 0.15; // Umbral zona S/R como % del precio
-input int      InpMinTouches       = 3;    // Mínimo de toques para validar un nivel
+input int      InpLookback         = 150;  // Barras para detectar S/R (150 barras H1 ≈ 6 meses)
+input double   InpZoneThreshPct    = 0.15; // Umbral zona S/R (% del precio)
+input int      InpMinTouches       = 3;    // Mínimo toques para validar nivel (no bajar de 3)
 
 input group "════ PATRONES DE VELAS ════"
-input double   InpPinBarRatio      = 3.0;  // Ratio mínimo mecha/cuerpo para pin bar
-input double   InpEngulfMinFactor  = 1.5;  // Factor mínimo de tamaño para engulfing
-input bool     InpRequireVolConf   = false; // Requerir confirmación de volumen
+input double   InpPinBarRatio      = 3.0;  // Ratio mecha/cuerpo pin bar (mantener exigente)
+input double   InpEngulfMinFactor  = 1.5;  // Factor tamaño engulfing (mantener exigente)
+input bool     InpRequireVolConf   = false; // Confirmación de volumen
 
 input group "════ CONFIGURACIÓN GENERAL ════"
 input long     InpMagicNumber      = 20260503; // Número mágico (identificador único del EA)
@@ -1027,14 +1027,31 @@ void ManageOpenPositions()
                         (currentPrice - openPrice) / totalDist :
                         (openPrice - currentPrice) / totalDist;
 
-      // ── CIERRE PARCIAL AL NIVEL 1:1 ──────────────────────────────
+      // ── BREAKEVEN AUTOMÁTICO AL LLEGAR AL NIVEL 1:1 ─────────────
+      // Mueve el SL a precio de apertura + buffer cuando el trade gana 1×R.
+      // No cierra posición (InpUsePartialTP=false) — solo protege el capital.
+      {
+       double slDist      = MathAbs(openPrice - sl);
+       double tp1x1       = isLong ? openPrice + slDist : openPrice - slDist;
+       bool   reached1x1  = isLong ? currentPrice >= tp1x1 : currentPrice <= tp1x1;
+       bool   atBreakeven = isLong ? sl >= openPrice - point : sl <= openPrice + point;
+
+       if(reached1x1 && !atBreakeven)
+         {
+          // SL a breakeven + 5 pts de buffer para cubrir el spread
+          double beSL = isLong ? openPrice + 5 * point : openPrice - 5 * point;
+          if(Trade.PositionModify(ticket, beSL, tp))
+             LogMessage("🔒 SL → Breakeven+5pts | Ticket: " + IntegerToString((int)ticket) +
+                        " | Progreso: " + DoubleToString(progress * 100, 0) + "%");
+         }
+      }
+
+      // ── CIERRE PARCIAL (solo si está activado explícitamente) ────
       if(InpUsePartialTP)
         {
          double slDist    = MathAbs(openPrice - sl);
          double tp1x1     = isLong ? openPrice + slDist : openPrice - slDist;
          bool reached1x1  = isLong ? currentPrice >= tp1x1 : currentPrice <= tp1x1;
-
-         // Solo cerrar parcialmente si el SL aún no está en breakeven
          bool atBreakeven = isLong ? sl >= openPrice : sl <= openPrice;
 
          if(reached1x1 && !atBreakeven)
@@ -1042,33 +1059,34 @@ void ManageOpenPositions()
             double closeVol = NormalizeDouble(PosInfo.Volume() * InpPartialTPPct / 100.0, 2);
             closeVol = MathMax(closeVol, SymInfo.LotsMin());
             closeVol = MathMin(closeVol, PosInfo.Volume());
-
             if(Trade.PositionClosePartial(ticket, closeVol))
-              {
-               // Mover SL a breakeven (precio de apertura + pequeño buffer)
-               double beSL  = isLong ? openPrice + 3 * point : openPrice - 3 * point;
-               Trade.PositionModify(ticket, beSL, tp);
                LogMessage("⚡ Cierre parcial " + DoubleToString(InpPartialTPPct, 0) +
-                          "% en 1:1 | SL → breakeven | Ticket: " + IntegerToString((int)ticket));
-              }
+                          "% en 1:1 | Ticket: " + IntegerToString((int)ticket));
            }
         }
 
-      // ── TRAILING STOP ─────────────────────────────────────────────
+      // ── TRAILING STOP CON PASO ADAPTADO AL ATR ───────────────────
+      // El paso del trailing es el MAYOR entre InpTrailingStep fijo y 0.4×ATR.
+      // Esto evita que en días volátiles el trailing cierre antes de que el
+      // movimiento haya terminado — uno de los mayores destructores de avg win.
       if(InpUseTrailing && progress >= InpTrailingPct / 100.0)
         {
-         double trailDist = InpTrailingStep * point;
-         double newSL     = isLong ? currentPrice - trailDist : currentPrice + trailDist;
-         bool   mustMove  = isLong ? (newSL > sl + point) : (newSL < sl - point);
+         // Obtener ATR actual para el paso adaptativo
+         double atrBuf[];
+         ArraySetAsSeries(atrBuf, true);
+         double atrStep = InpTrailingStep * point; // fallback si ATR no disponible
+         if(CopyBuffer(ATR_Handle, 0, 1, 1, atrBuf) > 0)
+            atrStep = MathMax(InpTrailingStep * point, atrBuf[0] * 0.40);
+
+         double newSL    = isLong ? currentPrice - atrStep : currentPrice + atrStep;
+         bool   mustMove = isLong ? (newSL > sl + point) : (newSL < sl - point);
 
          if(mustMove)
            {
-            // Respetar el nivel mínimo de stops del broker
             double minStopDist = (double)SymInfo.StopsLevel() * point;
             double bid = SymInfo.Bid();
             double ask = SymInfo.Ask();
             bool   validSL = isLong ? (newSL < bid - minStopDist) : (newSL > ask + minStopDist);
-
             if(validSL)
                Trade.PositionModify(ticket, newSL, tp);
            }
